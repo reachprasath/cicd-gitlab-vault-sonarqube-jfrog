@@ -98,3 +98,23 @@ vault kv get secret/database/config
 ---
 
 ## How Vault Integrates in the Pipeline
+
+GitLab CI/CD Job
+│
+▼
+Authenticate with Vault (using CI token)
+│
+▼
+Fetch secrets at runtime (DB creds, API keys)
+│
+▼
+Inject as environment variables into job
+│
+▼
+App runs with secrets — nothing hardcoded
+
+---
+
+## References
+- [Vault Documentation](https://developer.hashicorp.com/vault/docs)
+- [Vault Docker Hub](https://hub.docker.com/r/hashicorp/vault)
