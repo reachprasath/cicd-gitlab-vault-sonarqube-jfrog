@@ -1,1 +1,94 @@
 
+# =============================================
+# Docker Compose — Full CI/CD Demo Stack
+# Starts: App, Vault, SonarQube, JFrog
+# =============================================
+
+version: '3.8'
+
+services:
+
+  # ── Demo Application ──
+  app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: cicd-demo-app
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - ENV=development
+      - APP_VERSION=1.0.0
+    depends_on:
+      - vault
+    networks:
+      - cicd-network
+
+  # ── HashiCorp Vault ──
+  vault:
+    image: hashicorp/vault:latest
+    container_name: vault-server
+    cap_add:
+      - IPC_LOCK
+    environment:
+      - VAULT_DEV_ROOT_TOKEN_ID=myroot
+      - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
+    ports:
+      - "8200:8200"
+    networks:
+      - cicd-network
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── SonarQube ──
+  sonarqube:
+    image: sonarqube:community
+    container_name: sonarqube-server
+    environment:
+      - SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true
+    ports:
+      - "9000:9000"
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_logs:/opt/sonarqube/logs
+      - sonarqube_extensions:/opt/sonarqube/extensions
+    networks:
+      - cicd-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/api/system/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ── JFrog Artifactory ──
+  artifactory:
+    image: releases-docker.jfrog.io/jfrog/artifactory-oss:latest
+    container_name: artifactory-server
+    ports:
+      - "8081:8081"
+      - "8082:8082"
+    volumes:
+      - artifactory_data:/var/opt/jfrog/artifactory
+    networks:
+      - cicd-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8082/artifactory/api/system/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+# ── Networks ──
+networks:
+  cicd-network:
+    driver: bridge
+
+# ── Volumes ──
+volumes:
+  sonarqube_data:
+  sonarqube_logs:
+  sonarqube_extensions:
+  artifactory_data:
