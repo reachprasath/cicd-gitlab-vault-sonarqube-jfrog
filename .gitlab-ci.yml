@@ -1,1 +1,152 @@
 
+# =============================================
+# GitLab CI/CD Pipeline
+# Integrates: Vault, SonarQube, JFrog
+# Author: Prasath M
+# =============================================
+
+stages:
+  - build
+  - secrets
+  - code_quality
+  - publish
+
+variables:
+  APP_NAME: "cicd-demo-app"
+  APP_VERSION: "1.0.0"
+  NODE_IMAGE: "node:18-alpine"
+  SONAR_IMAGE: "sonarsource/sonar-scanner-cli:latest"
+  JFROG_REPO: "cicd-demo-npm"
+
+# =============================================
+# STAGE 1 — BUILD
+# =============================================
+build:
+  stage: build
+  image: $NODE_IMAGE
+  script:
+    - echo "========== BUILD STAGE =========="
+    - cd app
+    - npm install
+    - echo "Running tests..."
+    - npm test
+    - echo "Build completed successfully ✅"
+  artifacts:
+    paths:
+      - app/node_modules/
+    expire_in: 1 hour
+  only:
+    - main
+    - merge_requests
+
+# =============================================
+# STAGE 2 — FETCH SECRETS FROM VAULT
+# =============================================
+fetch_secrets:
+  stage: secrets
+  image: vault:latest
+  script:
+    - echo "========== SECRETS STAGE =========="
+    - echo "Authenticating to Vault at $VAULT_ADDR"
+
+    # Fetch app secrets
+    - vault kv get -field=APP_VERSION secret/cicd/app > app_version.txt
+    - vault kv get -field=ENV secret/cicd/app > app_env.txt
+
+    # Fetch SonarQube token
+    - vault kv get -field=SONAR_TOKEN secret/sonarqube/config > sonar_token.txt
+    - vault kv get -field=SONAR_HOST_URL secret/sonarqube/config > sonar_host.txt
+
+    # Fetch JFrog credentials
+    - vault kv get -field=JFROG_USER secret/jfrog/config > jfrog_user.txt
+    - vault kv get -field=JFROG_API_KEY secret/jfrog/config > jfrog_key.txt
+
+    - echo "Secrets fetched successfully ✅"
+  artifacts:
+    paths:
+      - app_version.txt
+      - app_env.txt
+      - sonar_token.txt
+      - sonar_host.txt
+      - jfrog_user.txt
+      - jfrog_key.txt
+    expire_in: 30 minutes
+  environment:
+    name: vault
+  only:
+    - main
+
+# =============================================
+# STAGE 3 — CODE QUALITY (SONARQUBE)
+# =============================================
+code_quality:
+  stage: code_quality
+  image: $SONAR_IMAGE
+  dependencies:
+    - fetch_secrets
+  script:
+    - echo "========== CODE QUALITY STAGE =========="
+    - export SONAR_TOKEN=$(cat sonar_token.txt)
+    - export SONAR_HOST_URL=$(cat sonar_host.txt)
+    - echo "Running SonarQube analysis..."
+    - sonar-scanner
+        -Dsonar.projectKey=cicd-demo-app
+        -Dsonar.sources=./app
+        -Dsonar.host.url=$SONAR_HOST_URL
+        -Dsonar.login=$SONAR_TOKEN
+        -Dsonar.exclusions=**/node_modules/**
+    - echo "Checking Quality Gate..."
+    - |
+      STATUS=$(curl -s -u $SONAR_TOKEN: \
+        "$SONAR_HOST_URL/api/qualitygates/project_status?projectKey=cicd-demo-app" \
+        | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4)
+      echo "Quality Gate Status: $STATUS"
+      if [ "$STATUS" != "OK" ]; then
+        echo "Quality Gate FAILED ❌ — Pipeline blocked"
+        exit 1
+      fi
+    - echo "Quality Gate PASSED ✅"
+  only:
+    - main
+
+# =============================================
+# STAGE 4 — PUBLISH TO JFROG ARTIFACTORY
+# =============================================
+publish:
+  stage: publish
+  image: releases-docker.jfrog.io/jfrog/jfrog-cli-v2:latest
+  dependencies:
+    - fetch_secrets
+    - build
+  script:
+    - echo "========== PUBLISH STAGE =========="
+    - export JFROG_USER=$(cat jfrog_user.txt)
+    - export JFROG_API_KEY=$(cat jfrog_key.txt)
+
+    # Configure JFrog CLI
+    - jf config add artifactory-server
+        --artifactory-url=$JFROG_URL
+        --user=$JFROG_USER
+        --password=$JFROG_API_KEY
+        --interactive=false
+
+    # Package the app
+    - cd app
+    - npm pack
+    - ARTIFACT=$(ls *.tgz)
+    - echo "Artifact created: $ARTIFACT"
+
+    # Upload to Artifactory
+    - jf rt upload
+        "$ARTIFACT"
+        "$JFROG_REPO/$APP_VERSION/"
+        --build-name=$APP_NAME
+        --build-number=$CI_PIPELINE_ID
+
+    # Publish build info
+    - jf rt build-publish $APP_NAME $CI_PIPELINE_ID
+
+    - echo "Artifact published successfully ✅"
+    - echo "Location: $JFROG_URL/$JFROG_REPO/$APP_VERSION/$ARTIFACT"
+  only:
+    - main
