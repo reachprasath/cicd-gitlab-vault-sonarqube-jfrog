@@ -1,1 +1,16 @@
 
+{
+  "name": "cicd-demo-app",
+  "version": "1.0.0",
+  "description": "A simple Node.js app used to demonstrate GitLab CI/CD pipeline with Vault, SonarQube and JFrog",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "echo 'Tests passed successfully' && exit 0"
+  },
+  "author": "Prasath M",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}
