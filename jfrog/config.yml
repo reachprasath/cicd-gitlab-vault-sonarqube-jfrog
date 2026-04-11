@@ -1,1 +1,18 @@
 
+# =============================================
+# JFrog CLI Configuration
+# =============================================
+
+version: 1
+
+# Artifactory server configuration
+# Credentials are injected via Vault in the CI/CD pipeline
+servers:
+  - id: artifactory-server
+    url: http://localhost:8082/artifactory
+    # user and password/apiKey injected via environment variables
+    # JFROG_USER and JFROG_API_KEY fetched from Vault
+
+# Default server to use
+artifactory:
+  default: artifactory-server
